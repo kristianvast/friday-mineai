@@ -14,6 +14,7 @@ Every game action is an `mcp__minecraft__*` tool. Each call takes a short `ratio
 - **Make:** `craft_item`, `smelt_item`, `view_crafting_requirements`.
 - **Build:** `build_structure` (up to 1024 cells per call; it ends with a drawing of what is there now), `place_block`.
 - **Live:** `eat_food`, `sleep`, `equip`, `use_container`, `drop_item`, `barter`, portals.
+- **Fight:** `attack_player` (one loaded player by exact username; fights under your combat policy, then secures a safe stance).
 - **Talk and think:** `send_message` (under 256 characters), `note_save` / `note_read`.
 - **Program:** `debug_execute_javascript`, `daemon_start` / `daemon_stop` / `daemon_list` (see below).
 
@@ -24,7 +25,7 @@ Every game action is an `mcp__minecraft__*` tool. Each call takes a short `ratio
 - While something long runs (smelting a stack, a long walk), plan, write files, chat, or check on daemons.
 
 ## Reflexes, and how to tune them
-Automatic responses protect you when you are not driving: fighting or fleeing hostiles, a water bucket on a dangerous fall, eating when hungry, putting out fire, breathing.
+Automatic responses protect you when you are not driving: fighting or fleeing hostiles and any player who hits you, a water bucket on a dangerous fall, eating when hungry, putting out fire, breathing.
 - `Refused (ACTION_BUSY) ... body owner: hostile_reflex` means a reflex has your body. Deal with the threat or wait a few seconds; don't spam the same call.
 - "A damaging fall needs immediate water placement" means the fall-save reflex took over while you were high up. When you build high on purpose, stand on solid blocks, or turn it off for a while: `set_survival_policy` with `operation: set`, `changes: {navigation: {bucket_fall_save: false}}`, `lifetime: {kind: "for", duration_ms: 600000}`, and a reason.
 - `set_survival_policy` also tunes combat (engagement, hiding, retreat, health thresholds) and raw-food rules. Every reply carries `survivalPolicy.revision`, which you pass as `expected_revision`. Lifetimes are `{kind: "session"}`, `{kind: "encounter", encounter_id}`, `{kind: "until", condition}` or `{kind: "for", duration_ms}` (at most an hour); prefer the short ones, and `clear` or `reset` when you are done.
