@@ -1,0 +1,11 @@
+{
+  "autoEnableCodemode": false,
+  "mcpServers": {
+    "minecraft": {
+      "url": "http://friday-host:25575/mcp",
+      "timeout": 3600,
+      "exposure": "direct",
+      "description": "Control and inspect your Minecraft player via mine-ai-mcp."
+    }
+  }
+}

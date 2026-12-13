@@ -1,0 +1,19 @@
+{
+  "defaultProvider": "google",
+  "defaultModel": "gemini-4-neon",
+  "defaultThinkingLevel": "low",
+  "steeringMode": "all",
+  "followUpMode": "all",
+  "defaultProjectTrust": "always",
+  "cacheWarming": "streaming",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 16384,
+    "keepRecentTokens": 30000,
+    "modelOverrides": {
+      "google/gemini-4-neon": { "reserveTokens": 648576 },
+      "google/gemini-4-hydrogen": { "reserveTokens": 848576 },
+      "google/gemini-4-carbon": { "reserveTokens": 648576 }
+    }
+  }
+}

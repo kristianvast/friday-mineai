@@ -1,0 +1,4 @@
+[submodule "mine-ai-mcp"]
+	path = mine-ai-mcp
+	url = https://github.com/kristianvast/mine-ai-mcp.git
+	branch = friday-mineai

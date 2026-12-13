@@ -1,0 +1,6 @@
+.env
+.secrets/
+state/
+*.log
+.DS_Store
+agent/prompts-archive/
