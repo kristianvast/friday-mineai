@@ -42,4 +42,10 @@ for bot in "${BOTS[@]}"; do
   done
 done
 
+if [ ! -f .secrets/voice.env ]; then
+  cp secrets.example/voice.env .secrets/voice.env
+  chmod 600 .secrets/voice.env
+  echo "Created .secrets/voice.env: add your ElevenLabs key to give the bots a voice (optional)."
+fi
+
 echo "Done. Next: edit .env and .secrets/<bot>/*.env, then ./start.sh <bot>."

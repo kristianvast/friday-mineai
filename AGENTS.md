@@ -55,7 +55,7 @@ curl -s http://127.0.0.1:25575/health | jq .   # minecraft.connected, runtime.st
 
 Start bots **one at a time**, and wait for each `start.sh` to report it is running: Paper throttles joins. Leave about 10 s between `stop.sh` and `start.sh` for the same bot.
 
-`start.sh` succeeds only when `/health` reports `"connected":true`. If it times out, read the printed host log tail first. The usual causes are a wrong `MINECRAFT_HOST`, the server whitelist, an AuthMe password mismatch, or the connection throttle.
+`start.sh` succeeds only when `/health` reports `"connected":true`. If it times out, read the printed host log tail first. The usual causes are a wrong `MINECRAFT_HOST`, the server whitelist, an AuthMe password mismatch, or the connection throttle. `ECONNREFUSED` to a LAN `MINECRAFT_HOST` that the Mac itself can reach means Colima's VM has lost its LAN route: `colima restart` fixes it (check with `docker run --rm alpine nc -z -w 3 <host> 25565`).
 
 ## Where to change things
 
@@ -63,7 +63,7 @@ Start bots **one at a time**, and wait for each `start.sh` to report it is runni
 |---|---|---|
 | Add a bot | `bots/<name>.env` (`BOT_USERNAME`, unique `HOST_PORT`, `PI_PROVIDER`, `PI_MODEL`, `PI_THINKING`), `agent/prompts/personas/<name>.md` | `./setup.sh <name>`, fill its secrets, `./start.sh <name> --build` |
 | Change model or provider | `bots/<bot>.env`, plus the matching key in `.secrets/<bot>/agent.env` | restart the bot |
-| Change how all bots think and behave | `agent/prompts/team-bot.md` (placeholders: `{{BOT_USERNAME}}`, `{{PERSONA}}`, `{{PLAYBOOK}}`, `{{TOWN_LEADER}}`, `{{OWNER_PLAYER}}`, `{{TOWN_CENTER}}`) | `--build`, restart |
+| Change how all bots think and behave | `agent/prompts/team-bot.md` (placeholders: `{{BOT_USERNAME}}`, `{{PERSONA}}`, `{{PLAYBOOK}}`, `{{OWNER_PLAYER}}`, `{{TOWN_CENTER}}`) | `--build`, restart |
 | Teach the tools better | `agent/skills/friday-minecraft/SKILL.md` | `--build`, restart |
 | Turn timing and schedules | env defaults at the top of `agent/supervisor.mjs` | `--build`, restart |
 | Context window and compaction | `agent/settings.json` → `compaction.modelOverrides` | `--build`, restart |
@@ -89,7 +89,7 @@ bun run test             # typecheck (src + tests), then bun test --parallel ./s
 ## Debugging a bot that misbehaves
 
 1. `curl /health` shows whether it is connected and whether `minecraft.connected` is true and whether `runtime.state` is `rejoining` (left on request, comes back by itself) or `failed` (the container restarts itself).
-2. `docker logs --tail 200 <bot>-agent | grep -E "tool_end .*isError=true|assistant_error|rpc response error"` lists failing tools and model errors.
+2. `docker logs --tail 200 <bot>-agent | grep -E "tool_end .*isError=true|assistant_error|rpc response error"` lists failing tools and model errors. `API key not valid` means the provider key was revoked or rotated: put a new one in `.secrets/<bot>/agent.env`, then `stop.sh` and `start.sh` the bot (env is read only when the container is created).
 3. `tail -n 50 state/<bot>/agent/logs/pi-rpc.jsonl` holds the exact prompts and tool results.
 4. Repeated `ACTION_BUSY ... hostile_reflex` means a survival reflex owns the body, which is expected near mobs.
 5. The bot can inspect its own memory with the `query_bot_data` tool (SQL over `data_dictionary`), and you can read the same SQLite under `state/<bot>/host/`.

@@ -8,15 +8,18 @@ description: What you can do in Minecraft with the mine-ai-mcp tools, and how to
 Every game action is an `mcp__minecraft__*` tool. Each call takes a short `rationale` in your own words.
 
 ## The tools, by purpose
-- **Look:** `view_status` (vitals, position, time, inventory, nearby entities), `view_blocks` (find blocks by name; a box up to 17x9x17; exact cells; `build` mode draws a whole structure up to 48x40x48 as top view, four faces and floor plans), `view_frontier`, `read_recent_events`, `query_bot_data` (SQL over your own world memory and history: query `data_dictionary` first, then use the real table and column names). Friday also has `view_screenshot`, which shows a build as pictures.
+- **Look:** `view_status` (vitals, position, time, inventory, nearby entities), `view_blocks` (find blocks by name; a box up to 17x9x17; exact cells; `build` mode draws a whole structure up to 48x40x48 as top view, four faces and floor plans), `view_frontier`, `read_recent_events`, `query_bot_data` (SQL over your own world memory and history: query `data_dictionary` first, then use the real table and column names). `view_first_person` (a picture of what your eyes see now, any time) and `view_screenshot` (a build as pictures from above and every side).
 - **Move:** `navigate` (always give a y; never target water), `explore_frontier`.
 - **Gather:** `collect_block` (up to 64 per call), `collect_mob_drop`, `pick_up_items`, `use_bucket`.
 - **Make:** `craft_item`, `smelt_item`, `view_crafting_requirements`.
 - **Build:** `build_structure` (up to 1024 cells per call; it ends with a drawing of what is there now), `place_block`.
 - **Live:** `eat_food`, `sleep`, `equip`, `use_container`, `drop_item`, `barter`, portals.
 - **Fight:** `attack_player` (one loaded player by exact username; fights under your combat policy, then secures a safe stance).
-- **Talk and think:** `send_message` (under 256 characters), `note_save` / `note_read`.
+- **Talk and think:** `send_message` (under 256 characters; `via` is `chat`, `voice` or `both`, and `voice` picks your ElevenLabs voice by name, remembered until you change it), `note_save` / `note_read`.
 - **Program:** `debug_execute_javascript`, `daemon_start` / `daemon_stop` / `daemon_list` (see below).
+
+## Your voice
+Pick the one that sounds like you and pass its first name as `voice` (any other voice on the owner's ElevenLabs account works too; an unknown name falls back to your default): Roger (laid-back, casual), Callum (husky trickster), Harry (fierce warrior), Laura (quirky, enthusiastic), George (warm storyteller), Lily (velvety actress), Bill (wise, mature), Wade (southern backwoods neighbour), Spuds Oxley (grandpa), Ian (Devon-Somerset rural accent), Steve (warm, expressive British), Jessica (playful, bright), Charlie (deep, energetic), Brian (deep, comforting), Daniel (steady broadcaster), Eric (smooth), Chris (charming, down-to-earth), Will (relaxed optimist), River (relaxed, neutral), Alice (clear educator), Matilda (knowledgeable), Sarah (mature, confident), Bella (bright, warm), Liam (energetic), Adam (deep, engaging), Magnus (grounded), Johann (warm, calm), Jon (relaxed, deep). Two bots sharing a voice is confusing, so pick one nobody else uses.
 
 ## Foreground actions run asynchronously
 - One foreground action (moving, gathering, crafting, building, containers, sleeping, eating, equipping, scripts) holds your body at a time. Each takes a unique `submission_id` and an optional `wait_timeout_ms`.

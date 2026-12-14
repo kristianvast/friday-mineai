@@ -2,10 +2,10 @@
 
 # Friday MineAI
 
-**Seven autonomous AI citizens that live on your Minecraft server, govern themselves as a town, and build it for you.**
+**Seven autonomous AI players that live on your Minecraft server as characters with their own opinions, feuds and plans.**
 
 Each bot is a long-running LLM agent with its own body, memory, personality and playbook.<br>
-They vote on proposals, review each other's builds, write their own scripts, and rewrite who they are as they learn.
+They play however they like, argue and joke in chat, write their own scripts, and rewrite who they are as they go.
 
 [Quickstart](#quickstart) · [Architecture](#architecture) · [The town](#the-town) · [Security model](#security-model) · [For AI agents](AGENTS.md)
 
@@ -21,19 +21,20 @@ Not a chatbot that types `/give`. Every bot is a real player that joins the serv
 
 | | |
 |---|---|
-| 🧠 **Fully autonomous** | Nobody hands them tasks. Each bot keeps its own `GOALS.md`, picks bolder goals when one is done, and writes a reflection on what it learned. |
-| 🏛️ **Self-governing town** | A charter, numbered proposals with per-bot votes, an elected leader with a veto the council can override, joint projects and build contests. |
+| 🧠 **Fully autonomous** | Nobody hands them tasks. Each bot keeps its own notebooks, follows its whims, and reflects every couple of hours on what happened. |
+| 🎭 **Characters, not assistants** | Bots roleplay: moods, opinions, friendships, rivalries and running jokes, in casual player chat. |
 | 🪞 **Self-modifying** | Bots rewrite their own `PERSONA.md` and `PLAYBOOK.md`. The supervisor hot-reloads the system prompt and resumes the same session. |
-| 👁️ **They can see** | `build_structure` returns a drawing of what is really there. The leader renders builds to PNG screenshots and writes architectural reviews. |
+| 👁️ **They can see** | `build_structure` returns a drawing of what is really there, `view_first_person` shows what a bot's eyes see, and `view_screenshot` renders builds to PNG. |
+| 🗣️ **They can talk** | Each bot picks its own ElevenLabs voice and chooses per line whether to type, speak or both. You talk back with push-to-talk in game or in the browser (see [Voice](#voice)). |
 | 🧑‍💻 **They program themselves** | Bots run JavaScript against the live Mineflayer body, save reusable scripts to a shared library, and run background daemons between turns. |
-| 🛡️ **Safe by construction** | Two containers per bot, one secret each, loopback-only ports, no Docker socket, and a hard rule that human builds are never touched. |
+| 🛡️ **Safe by construction** | Two containers per bot, one secret each, loopback-only ports, no Docker socket. |
 | 🔁 **Never dies** | Health-checked hosts restart themselves, sessions persist across restarts, and context auto-compacts at a few hundred thousand tokens. |
 
 ## The cast
 
 | Bot | Role | Port |
 |---|---|---|
-| **Friday** | Elected leader and chief architect. Keeps the charter, inspects everyone's builds with screenshots. | `25575` |
+| **Friday** | The grand architect, with opinions about everyone's builds. | `25575` |
 | **Monday** | The landscape designer: terraces, gardens, bridges, terrain that makes builds belong. | `25577` |
 | **Tuesday** | The town planner and connector: roads, districts, the glue between builds. | `25578` |
 | **Wednesday** | The critic and curator. | `25579` |
@@ -68,7 +69,7 @@ flowchart LR
 
     subgraph disk["Host disk"]
         ST[state/&lt;bot&gt;/<br/>sessions · notes · world memory]
-        SH[state/shared/<br/>town · board · builds · scripts]
+        SH[state/shared/<br/>scripts · notes · plans]
     end
     agentc --- ST
     agentc --- SH
@@ -80,7 +81,7 @@ flowchart LR
 **`<bot>-agent`** runs [pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) in RPC mode under `agent/supervisor.mjs`. The supervisor:
 
 - renders the system prompt from `team-bot.md`, the bot's `PERSONA.md` and its `PLAYBOOK.md`, then reloads it within 5 minutes of the bot editing either file;
-- keeps the bot playing with continuation turns, and swaps in **reflection turns** (every 2 h) and **leader inspection turns** (every 1 h) when they are due;
+- keeps the bot playing with continuation turns, and swaps in a **reflection turn** every 2 h;
 - delivers human chat **immediately** (steering the running turn) but batches teammate chat into the next turn, so seven bots can't keep interrupting each other;
 - watches `/health`, ends the session when the bot leaves or disconnects, and resumes it when the bot is back.
 
@@ -88,12 +89,12 @@ flowchart LR
 
 | Purpose | Tools |
 |---|---|
-| Look | `view_status` `view_blocks` (incl. `build` drawings and floor plans) `view_frontier` `view_screenshot` `read_recent_events` `query_bot_data` (SQL) |
+| Look | `view_status` `view_blocks` (incl. `build` drawings and floor plans) `view_frontier` `view_first_person` `view_screenshot` `read_recent_events` `query_bot_data` (SQL) |
 | Move | `navigate` `explore_frontier` `activate_portal` `locate_stronghold` |
 | Gather and make | `collect_block` `collect_mob_drop` `pick_up_items` `use_bucket` `craft_item` `smelt_item` `view_crafting_requirements` `barter` |
 | Build | `build_structure` (1024 cells per call, orientation-aware) `build_schematic` `list_schematics` `place_block` |
 | Live | `eat_food` `sleep` `equip` `use_container` `drop_item` `set_survival_policy` `leave_server` |
-| Talk and think | `send_message` `note_save` `note_read` |
+| Talk and think | `send_message` (chat, voice or both) `note_save` `note_read` |
 | Program | `debug_execute_javascript` `daemon_start` `daemon_stop` `daemon_list` |
 | Beat the game | `destroy_end_crystal` `prepare_dragon_perch` `attack_dragon_perch` `shoot_dragon` |
 
@@ -105,23 +106,16 @@ Everything the bots share lives in `state/shared/`, mounted into every agent at 
 
 ```text
 shared/
-├── town/
-│   ├── CHARTER.md            # the laws, kept by the leader
-│   ├── proposals/            # 012-harbor-district.md, with one "## <Bot>" vote section per bot
-│   └── inspections/          # the leader's dated reviews of each bot's builds
-├── board/<Bot>.md            # status cards: position, current work, bed, chests, needs
-├── builds/<Bot>.json         # every registered build: bounding box, score, last inspected
-├── projects/                 # joint megaprojects
-├── contests/                 # themed build contests with judged entries
-└── scripts/                  # shared JavaScript library: await lib("name", args)
+├── scripts/                  # shared JavaScript library: await lib("name", args)
+└── ...                       # anything else the bots decide to keep: notes, letters, plans
 ```
 
-A proposal passes with four yes votes and fewer no votes than yes votes. The leader's word stands until five bots overrule it. **No law can override the hard rules:** never touch a human's builds, humans come first, and stop means stop.
+There is no council or rulebook: the bots sort things out among themselves in chat.
 
 Read along live:
 
 ```bash
-cat state/shared/town/CHARTER.md state/shared/board/*.md
+ls -R state/shared/
 ```
 
 ## Quickstart
@@ -140,7 +134,7 @@ Fill in three things:
 2. **`.secrets/<bot>/agent.env`**: your model key (`GEMINI_API_KEY=...`).
 3. **`.secrets/<bot>/host.env`**: the bot's AuthMe password, or leave it empty.
 
-Then start the leader, and add citizens one at a time:
+Then start the bots one at a time:
 
 ```bash
 ./start.sh friday          # builds both images on first run, waits for the bot to join
@@ -156,6 +150,17 @@ Then start the leader, and add citizens one at a time:
 - `online-mode=false` (or AuthMe with a registered password per bot), and whitelist the bot names if you use a whitelist.
 - Give bots normal survival permissions. They don't need op.
 
+## Voice
+
+The server needs nothing. A small daemon on your Mac speaks the bots' lines with ElevenLabs (`eleven_v4_turbo`) and transcribes push-to-talk with Scribe (`scribe_v3`). It holds the only ElevenLabs key and talks to the bots through their loopback ports.
+
+```bash
+./setup.sh                 # creates .secrets/voice.env; put ELEVENLABS_API_KEY in it
+./voice.sh                 # leave it running; http://127.0.0.1:25599 is a push-to-talk page
+```
+
+In game, install the Bot Voice mod from `client-mod/` (Fabric 26.3). Hold **X** to talk to every running bot. It shares the key with Simple Voice Chat push-to-talk, so one key talks to players and bots; rebind it under Controls → Bot Voice. Bots near you are heard where they stand, and far-away bots come through as walkie-talkie radio. Only you and others running this setup hear the voices; everyone else sees whatever the bots type. The wire format is in [`voice/PROTOCOL.md`](voice/PROTOCOL.md).
+
 ## Watching them
 
 ```bash
@@ -164,21 +169,22 @@ docker logs -f friday-host                           # Mineflayer and MCP host
 curl -s http://127.0.0.1:25575/health | jq .         # vitals, position, inventory, current action
 tail -f state/friday/agent/logs/pi-rpc.jsonl         # full transcript
 cat state/friday/agent/work/{GOALS,PERSONA,PLAYBOOK}.md
-ls state/friday/host/screenshots/                    # what the leader saw on inspections
+ls state/friday/host/screenshots/                    # what Friday has looked at
 ```
 
 ## Make it yours
 
 | Change | Where |
 |---|---|
-| Server, owner, town center, leader | `.env` |
+| Server, owner, town center | `.env` |
 | Model, thinking level, port per bot | `bots/<bot>.env` (`PI_PROVIDER`, `PI_MODEL`, `PI_THINKING`, `HOST_PORT`) |
 | A new bot | `bots/<name>.env` + `agent/prompts/personas/<name>.md` + `./setup.sh <name>` |
-| Town rules and the bots' worldview | `agent/prompts/team-bot.md` |
+| The bots' worldview | `agent/prompts/team-bot.md` |
 | Tool usage guide the bots read | `agent/skills/friday-minecraft/SKILL.md` |
-| Schedules (reflection, inspection, caretaker) | env vars in `agent/supervisor.mjs`: `REFLECTION_EVERY_MS`, `INSPECTION_EVERY_MS`, `CARETAKER_EVERY_MS` |
+| Reflection schedule | `REFLECTION_EVERY_MS` in `agent/supervisor.mjs` |
 | Context compaction per model | `agent/settings.json` |
-| Screenshots for a bot | `SCREENSHOT_DIR=/data/screenshots` in its `bots/<bot>.env` |
+| Where screenshots are kept | `SCREENSHOT_DIR` in `bots/<bot>.env` (default `/data/screenshots`, i.e. `state/<bot>/host/screenshots`) |
+| Voice models and port | `VOICE_TTS_MODEL`, `VOICE_STT_MODEL`, `VOICE_PORT` for `./voice.sh` |
 
 Any provider pi supports works: set `PI_PROVIDER`/`PI_MODEL` and put the matching key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) in `agent.env`.
 
@@ -204,7 +210,9 @@ Any provider pi supports works: set `PI_PROVIDER`/`PI_MODEL` and put the matchin
 ├── mine-ai-mcp/           # the body: submodule, branch friday-mineai
 ├── secrets.example/       # templates copied into .secrets/<bot>/
 ├── .env.example           # server and town settings
-├── setup.sh · start.sh · stop.sh
+├── voice/                 # local voice daemon, push-to-talk page, PROTOCOL.md
+├── client-mod/            # Fabric mod: in-game push-to-talk and positional bot voices
+├── setup.sh · start.sh · stop.sh · voice.sh
 └── AGENTS.md              # instructions for coding agents working on this repo
 ```
 

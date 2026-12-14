@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot voice</title>
+<style>
+  :root { color-scheme: light dark; --accent: #e5484d; --muted: #8b8d98; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: grid; min-height: 100vh; place-items: start center; }
+  main { width: min(640px, 100%); padding: 32px 20px; display: grid; gap: 20px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 20px; margin: 0; }
+  #status { color: var(--muted); font-size: 13px; }
+  #bots { display: flex; gap: 8px; flex-wrap: wrap; }
+  .bot { padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); font-size: 13px; }
+  .bot.speaking { border-color: var(--accent); color: var(--accent); }
+  #talk { height: 96px; border-radius: 16px; border: 0; font: 600 17px/1 inherit; cursor: pointer; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #talk.active { background: var(--accent); color: white; }
+  label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+  #log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  #log li { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, currentColor 5%, transparent); }
+  #log b { font-weight: 600; }
+  #log .error { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Bot voice</h1>
+    <span id="status">connecting...</span>
+  </header>
+  <div id="bots"></div>
+  <button id="talk">Hold to talk (or hold Space)</button>
+  <label><input type="checkbox" id="playHere"> Play bot voices here</label>
+  <ol id="log"></ol>
+</main>
+<script>
+const MIC_RATE = 16000;
+const BOOST = 2.5; // same lift as the game mod: TTS audio is quiet, tanh keeps peaks from clipping
+const $ = (id) => document.getElementById(id);
+const status = $("status"), botsEl = $("bots"), talkButton = $("talk"), playHere = $("playHere"), logEl = $("log");
+let ws, mic = null, talking = false, playOverride = false;
+const speaking = new Map();
+let player = null;
+
+function addLog(html, cls) {
+  const li = document.createElement("li");
+  if (cls) li.className = cls;
+  li.innerHTML = html;
+  logEl.prepend(li);
+  while (logEl.children.length > 50) logEl.lastChild.remove();
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function renderBots(names) {
+  botsEl.replaceChildren(...names.map((name) => {
+    const el = document.createElement("span");
+    el.className = "bot"; el.dataset.bot = name; el.textContent = name;
+    return el;
+  }));
+}
+function markSpeaking() {
+  const active = new Set([...speaking.values()].map((s) => s.bot));
+  for (const el of botsEl.children) el.classList.toggle("speaking", active.has(el.dataset.bot));
+}
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", client: "page" }));
+  ws.onclose = () => { status.textContent = "daemon offline, retrying..."; setTimeout(connect, 2000); };
+  ws.onmessage = (event) => typeof event.data === "string" ? onMessage(JSON.parse(event.data)) : onAudio(event.data);
+}
+
+function onMessage(m) {
+  if (m.type === "hello") {
+    renderBots(m.bots); markSpeaking();
+    status.textContent = `${m.bots.length} bot(s) online, game mod ${m.clients.mod ? "connected" : "not connected"}`;
+    if (!playOverride) playHere.checked = m.clients.mod === 0;
+  } else if (m.type === "speech_start") {
+    speaking.set(m.id, { bot: m.bot, sampleRate: m.sampleRate, at: 0 });
+    markSpeaking();
+    addLog(`<b>${esc(m.bot)}:</b> ${esc(m.text)}`);
+  } else if (m.type === "speech_end") {
+    const s = speaking.get(m.id);
+    const ms = s && player ? Math.max(0, (s.at - player.currentTime) * 1000) : 0;
+    setTimeout(() => { speaking.delete(m.id); markSpeaking(); }, ms);
+  } else if (m.type === "transcript") {
+    addLog(`<b>${esc(m.speaker)}:</b> ${esc(m.text)} <span style="color:var(--muted)">→ ${esc(m.bots.join(", ") || "nobody")}</span>`);
+  } else if (m.type === "ptt") {
+    talkButton.classList.toggle("active", m.active || talking);
+  } else if (m.type === "error") {
+    addLog(esc(m.message), "error");
+  }
+}
+
+function onAudio(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const id = new TextDecoder().decode(bytes.subarray(1, 1 + bytes[0]));
+  const s = speaking.get(id);
+  if (!s || !playHere.checked) return;
+  player ??= new AudioContext();
+  const pcm = new Int16Array(buffer.slice(1 + bytes[0]));
+  const audio = player.createBuffer(1, pcm.length, s.sampleRate);
+  const channel = audio.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) channel[i] = Math.tanh(BOOST * pcm[i] / 32768);
+  const source = player.createBufferSource();
+  source.buffer = audio;
+  source.connect(player.destination);
+  s.at = Math.max(s.at, player.currentTime + 0.05);
+  source.start(s.at);
+  s.at += audio.duration;
+}
+
+const workletSource = `
+class Capture extends AudioWorkletProcessor {
+  process(inputs) {
+    const input = inputs[0][0];
+    if (input) {
+      const pcm = new Int16Array(input.length);
+      for (let i = 0; i < input.length; i++) pcm[i] = Math.max(-1, Math.min(1, input[i])) * 32767;
+      this.port.postMessage(pcm.buffer, [pcm.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor("capture", Capture);`;
+
+async function openMic() {
+  if (mic) return mic;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const context = new AudioContext({ sampleRate: MIC_RATE });
+  await context.audioWorklet.addModule(URL.createObjectURL(new Blob([workletSource], { type: "text/javascript" })));
+  const node = new AudioWorkletNode(context, "capture");
+  node.port.onmessage = (event) => { if (talking && ws.readyState === 1) ws.send(event.data); };
+  context.createMediaStreamSource(stream).connect(node);
+  mic = { context };
+  return mic;
+}
+
+async function startTalk() {
+  if (talking || ws?.readyState !== 1) return;
+  talking = true;
+  talkButton.classList.add("active");
+  try {
+    const { context } = await openMic();
+    await context.resume();
+    ws.send(JSON.stringify({ type: "ptt_start", sampleRate: context.sampleRate }));
+  } catch (error) {
+    talking = false;
+    talkButton.classList.remove("active");
+    addLog(`Microphone unavailable: ${esc(error.message)}`, "error");
+  }
+}
+function stopTalk() {
+  if (!talking) return;
+  talking = false;
+  talkButton.classList.remove("active");
+  ws.send(JSON.stringify({ type: "ptt_stop" }));
+}
+
+talkButton.addEventListener("pointerdown", (e) => { talkButton.setPointerCapture(e.pointerId); startTalk(); });
+talkButton.addEventListener("pointerup", stopTalk);
+talkButton.addEventListener("pointercancel", stopTalk);
+addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat) { e.preventDefault(); startTalk(); } });
+addEventListener("keyup", (e) => { if (e.code === "Space") { e.preventDefault(); stopTalk(); } });
+playHere.addEventListener("change", () => { playOverride = true; if (playHere.checked) player ??= new AudioContext(); });
+connect();
+</script>
+</body>
+</html>

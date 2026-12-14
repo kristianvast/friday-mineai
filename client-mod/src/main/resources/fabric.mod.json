@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "friday_bot_voice",
+  "version": "${version}",
+  "name": "Friday Bot Voice",
+  "description": "Push-to-talk and bot speech for the local Friday voice daemon.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["no.agrointel.botvoice.BotVoiceClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "fabric-api": ">=0.161.0",
+    "minecraft": "26.3",
+    "java": ">=25"
+  }
+}

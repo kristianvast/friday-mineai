@@ -59,7 +59,7 @@ for name in "$HOST_NAME" "$AGENT_NAME"; do
   docker rm -f "$name" >/dev/null 2>&1 || true
 done
 
-mkdir -p "$STATE/host" "$STATE/agent/pi/sessions" "$STATE/agent/work/scripts" "$STATE/agent/logs" "$STATE/agent/home" "$ROOT/state/shared/board" "$ROOT/state/shared/projects" "$ROOT/state/shared/contests" "$ROOT/state/shared/scripts" "$ROOT/state/shared/builds" "$ROOT/state/shared/town/proposals" "$ROOT/state/shared/town/inspections"
+mkdir -p "$STATE/host" "$STATE/agent/pi/sessions" "$STATE/agent/work/scripts" "$STATE/agent/logs" "$STATE/agent/home" "$ROOT/state/shared/scripts"
 
 docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
 
@@ -88,7 +88,7 @@ docker run -d --init \
   -e HOST_START_DELAY_SEC="${HOST_START_DELAY_SEC:-12}" \
   -e INLINE_OUTPUT_SCHEMAS="${INLINE_OUTPUT_SCHEMAS:-0}" \
   -e DEBUG_EXECUTE_JAVASCRIPT="${DEBUG_EXECUTE_JAVASCRIPT:-1}" \
-  -e SCREENSHOT_DIR="${SCREENSHOT_DIR:-}" \
+  -e SCREENSHOT_DIR="${SCREENSHOT_DIR:-/data/screenshots}" \
   -p "127.0.0.1:$HOST_PORT:25575" \
   -v "$STATE/host:/data" \
   -v "$STATE/agent/work/scripts:/own-scripts:ro" \
@@ -132,7 +132,6 @@ docker run -d --init \
   -e CONTINUE_DELAY_MS="${CONTINUE_DELAY_MS:-5000}" \
   -e OWNER_PLAYER="${OWNER_PLAYER:-}" \
   -e TOWN_CENTER="${TOWN_CENTER:-}" \
-  -e TOWN_LEADER="${TOWN_LEADER:-Friday}" \
   -v "$STATE/agent:/state" \
   -v "$ROOT/state/shared:/shared" \
   "$AGENT_IMAGE" >/dev/null

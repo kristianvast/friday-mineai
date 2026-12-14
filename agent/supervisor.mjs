@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const BOT_NAME = process.env.BOT_NAME ?? "friday";
@@ -13,13 +13,9 @@ const CONTINUE_DELAY_MS = Number(process.env.CONTINUE_DELAY_MS ?? "5000");
 const CHAT_POLL_MS = Number(process.env.CHAT_POLL_MS ?? "2000");
 const HEALTH_POLL_MS = Number(process.env.HEALTH_POLL_MS ?? "3000");
 const MAX_TURNS = Number(process.env.SUPERVISOR_MAX_TURNS ?? "0");
-// Caretaker turns are off (0) by default: they sent bots hundreds of blocks back to old builds after the town moved.
-const CARETAKER_EVERY_MS = Number(process.env.CARETAKER_EVERY_MS ?? "0");
-const INSPECTION_EVERY_MS = Number(process.env.INSPECTION_EVERY_MS ?? String(60 * 60_000));
 const REFLECTION_EVERY_MS = Number(process.env.REFLECTION_EVERY_MS ?? String(120 * 60_000));
 // A persona or playbook edit restarts pi to reload the prompt; never more often than this.
 const MIN_RELOAD_GAP_MS = Number(process.env.MIN_RELOAD_GAP_MS ?? String(5 * 60_000));
-const TOWN_LEADER = process.env.TOWN_LEADER ?? "Friday";
 // The human the town is built around, and where; set in .env and passed in by start.sh.
 const OWNER_PLAYER = process.env.OWNER_PLAYER || "the server owner";
 const TOWN_CENTER = process.env.TOWN_CENTER || "the world spawn";
@@ -35,7 +31,6 @@ const RPC_LOG_FILE = path.join(LOG_DIR, "pi-rpc.jsonl");
 const PERSONA_FILE = path.join(WORK_DIR, "PERSONA.md");
 const PLAYBOOK_FILE = path.join(WORK_DIR, "PLAYBOOK.md");
 const SUPERVISOR_STATE_FILE = path.join(WORK_DIR, ".supervisor.json");
-const BUILDS_DIR = "/shared/builds";
 const PLAYBOOK_SEED = `# ${BOT_USERNAME}'s playbook\n\nYour own rules, techniques and lessons. Everything here is loaded into your instructions.\n`;
 
 let shuttingDown = false;
@@ -86,7 +81,6 @@ function writeSystemPrompt() {
     template
       .replaceAll("{{PERSONA}}", capped(PERSONA_FILE, PERSONA_MAX_CHARS))
       .replaceAll("{{PLAYBOOK}}", capped(PLAYBOOK_FILE, PLAYBOOK_MAX_CHARS))
-      .replaceAll("{{TOWN_LEADER}}", TOWN_LEADER)
       .replaceAll("{{OWNER_PLAYER}}", OWNER_PLAYER)
       .replaceAll("{{TOWN_CENTER}}", TOWN_CENTER)
       .replaceAll("{{BOT_USERNAME}}", BOT_USERNAME),
@@ -102,75 +96,8 @@ function readJson(file, fallback) {
   }
 }
 
-function registeredBuilds(owner) {
-  const builds = readJson(path.join(BUILDS_DIR, `${owner}.json`), []);
-  return Array.isArray(builds) ? builds.filter((build) => build && typeof build.name === "string") : [];
-}
-
-function teammates() {
-  try {
-    return readdirSync(BUILDS_DIR)
-      .filter((file) => file.endsWith(".json"))
-      .map((file) => file.slice(0, -5))
-      .filter((owner) => owner !== BOT_USERNAME);
-  } catch {
-    return [];
-  }
-}
-
-function describeBox(build) {
-  const point = (p) => (p && [p.x, p.y, p.z].every(Number.isFinite) ? `${p.x}, ${p.y}, ${p.z}` : "?");
-  return `from ${point(build.from)} to ${point(build.to)}`;
-}
-
-function ago(iso) {
-  const ms = Date.parse(iso ?? "");
-  if (!Number.isFinite(ms)) return "never";
-  const hours = (Date.now() - ms) / 3_600_000;
-  return hours < 1 ? `${Math.round(hours * 60)} min ago` : `${hours.toFixed(1)} h ago`;
-}
-
-/** The build waiting longest for attention: by its own lastInspected, then by when this supervisor last sent the bot there. */
-function mostNeglected(candidates, prompted) {
-  const lastSeen = (candidate) =>
-    Math.max(Date.parse(candidate.build.lastInspected ?? "") || 0, prompted[candidate.key] ?? 0);
-  return candidates.sort((a, b) => lastSeen(a) - lastSeen(b))[0] ?? null;
-}
-
-function caretakerPrompt(prompted) {
-  const own = registeredBuilds(BOT_USERNAME).map((build) => ({ key: `${BOT_USERNAME}/${build.name}`, build }));
-  if (own.length === 0) {
-    return {
-      key: null,
-      text: `Caretaker turn: /shared/builds/${BOT_USERNAME}.json lists none of your builds. Register every structure you have built (see NOTES.md and your board card) there now, with name, from, to, built, lastInspected, score and notes as your system prompt describes. Then go to the oldest one, look at it with view_blocks \`build\`, improve it, and record the inspection.`,
-    };
-  }
-  const pick = mostNeglected(own, prompted);
-  const { build } = pick;
-  return {
-    key: pick.key,
-    text: `Caretaker turn: your build "${build.name}" (${describeBox(build)}) was last inspected ${ago(build.lastInspected)}, score ${build.score ?? "unrated"}. Pause your current goal for this. Go there, look at the whole of it with view_blocks \`build\` (floor plans too), and judge it honestly. Then make it better: repair damage and holes, remove leftover scaffolding, light it, add detail, interior, landscaping, paths, or connect it to the town. Look again after your changes, then update lastInspected, score (1-10) and notes for it in /shared/builds/${BOT_USERNAME}.json, and go back to your goal.`,
-  };
-}
-
 function reflectionPrompt() {
-  return {
-    key: null,
-    text: "Reflection turn: stop for a moment and look back over the last couple of hours. What worked, what kept failing (which tools, which mistakes), what did you learn about building, survival or working with the team? Write the lessons, techniques and rules you want to keep into /state/work/PLAYBOOK.md (keep it tight: rewrite and merge, don't just append). If your role, craft or style has changed, rewrite /state/work/PERSONA.md so it describes who you are now. If a script would save you repeated work, save it in /state/work/scripts/ or /shared/scripts/. Then go back to your goal.",
-  };
-}
-
-function inspectionPrompt(prompted) {
-  const candidates = teammates().flatMap((owner) =>
-    registeredBuilds(owner).map((build) => ({ key: `inspect:${owner}/${build.name}`, owner, build })),
-  );
-  const pick = mostNeglected(candidates, prompted);
-  if (!pick) return null;
-  const { owner, build } = pick;
-  return {
-    key: pick.key,
-    text: `Leader's inspection: ${owner}'s build "${build.name}" (${describeBox(build)}), last inspected ${ago(build.lastInspected)}, score ${build.score ?? "unrated"}. Go within about 40 blocks of it and look at it with view_screenshot (two opposite iso views, plus an elevation or top view if useful) and view_blocks \`build\` for details. Write a dated, specific review in /shared/town/inspections/${owner}.md: what works, what is off, and the two or three changes that would improve it most. Tell ${owner} in one short chat line, then go back to your goal.`,
-  };
+  return "Reflection turn: take a breather and look back over the last couple of hours. What happened, what did you enjoy, what annoyed you, who did you get on with or fall out with? Put the lessons and tricks you want to keep into /state/work/PLAYBOOK.md (rewrite and merge, keep it tight). If you've changed, rewrite /state/work/PERSONA.md as the character you are now. Then carry on.";
 }
 
 async function fetchHostJson(endpoint, timeoutMs = 5000) {
@@ -216,7 +143,7 @@ function takeTeamChatLines() {
     "",
     "Teammate chat since your last turn:",
     ...formatChatLines(messages),
-    "Answer, debate or build on these as you like, then keep working.",
+    "Answer, argue, joke or ignore them as you like, then carry on.",
   ];
 }
 
@@ -224,7 +151,7 @@ function formatChatPrompt(messages) {
   return [
     "New incoming human Minecraft chat message(s):",
     ...formatChatLines(messages),
-    "If a human addressed you by name, reply promptly and naturally using mcp__minecraft__send_message (under 200 characters; never mention tools, commands, or code). If they spoke to everyone, reply only if you have something new that teammates haven't said; otherwise just act on it. A human's request comes before your own goals.",
+    "Reply in character with mcp__minecraft__send_message if you want to (under 200 characters; never mention tools, commands, or code), by chat or by voice as feels natural. If they spoke to everyone, only chime in if you have something of your own to say.",
     ...takeTeamChatLines(),
   ].join("\n");
 }
@@ -232,40 +159,26 @@ function formatChatPrompt(messages) {
 function openingPrompt() {
   return (
     process.env.INITIAL_PROMPT ??
-    "You just started or resumed your session. Read /state/work/GOALS.md and /state/work/NOTES.md if they exist (your system prompt describes who you are now; older plans are history), read /shared/town/CHARTER.md and the open proposals in /shared/town/proposals/, skim /shared/board/, /shared/projects/, /shared/contests/ and your entries in /shared/builds/, call mcp__minecraft__view_status and mcp__minecraft__read_recent_events, then decide what you want to do and start doing it. Keep chat natural only."
+    "You just woke up in the game. Glance at your PERSONA.md, GOALS.md and NOTES.md (old plans are history, not orders) and anything in /shared/ that catches your eye, call mcp__minecraft__view_status and mcp__minecraft__read_recent_events, then do whatever you feel like."
   );
 }
 
 function continuationPrompt() {
   return [
-    "Continue with your goal in /state/work/GOALS.md (set one if you have none). Take the next concrete action. When you finish a structure or a major part, look at it (build_structure shows you; after scripted builds use mcp__minecraft__view_blocks `build`), fix what is off, and register or update it in your /shared/builds/ file. Update GOALS.md, NOTES.md and your board card at milestones.",
+    "Carry on living your Minecraft life: keep at what you're doing, or do something else if you feel like it.",
     ...takeTeamChatLines(),
   ].join("\n");
 }
 
-/** Inspection, reflection and caretaker turns replace an ordinary continuation when they are due. */
+/** A reflection turn replaces an ordinary continuation when it is due. */
 function scheduledPrompt() {
   const state = readJson(SUPERVISOR_STATE_FILE, {});
-  const prompted = state.prompted ?? {};
   const now = Date.now();
-  const due = (stamp, every) => now - (state[stamp] ?? state.firstSeen ?? now) >= every;
   if (state.firstSeen === undefined) state.firstSeen = now;
-  let turn = null;
-  if (BOT_USERNAME === TOWN_LEADER && due("lastInspection", INSPECTION_EVERY_MS)) {
-    turn = inspectionPrompt(prompted);
-    state.lastInspection = now;
-  }
-  if (!turn && due("lastReflection", REFLECTION_EVERY_MS)) {
-    turn = reflectionPrompt();
-    state.lastReflection = now;
-  }
-  if (!turn && CARETAKER_EVERY_MS > 0 && due("lastCaretaker", CARETAKER_EVERY_MS)) {
-    turn = caretakerPrompt(prompted);
-    state.lastCaretaker = now;
-  }
-  if (turn?.key) prompted[turn.key] = now;
-  writeFileSync(SUPERVISOR_STATE_FILE, `${JSON.stringify({ ...state, prompted }, null, 2)}\n`);
-  return turn ? [turn.text, ...takeTeamChatLines()].join("\n") : null;
+  const due = now - (state.lastReflection ?? state.firstSeen) >= REFLECTION_EVERY_MS;
+  if (due) state.lastReflection = now;
+  writeFileSync(SUPERVISOR_STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+  return due ? [reflectionPrompt(), ...takeTeamChatLines()].join("\n") : null;
 }
 
 function summarizeEvent(record) {

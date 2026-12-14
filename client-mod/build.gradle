@@ -1,0 +1,41 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.17.14'
+}
+
+group = 'no.agrointel'
+version = '1.0.0'
+
+dependencies {
+    minecraft 'com.mojang:minecraft:26.3'
+    implementation 'net.fabricmc:fabric-loader:0.19.5'
+    implementation 'net.fabricmc.fabric-api:fabric-api:0.161.0+26.3'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+}
+
+def modVersion = version
+tasks.named('processResources') {
+    inputs.property('version', modVersion)
+    filesMatching('fabric.mod.json') { expand(version: modVersion) }
+}
+
+sourceSets {
+    standaloneTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+tasks.register('standaloneTest', JavaExec) {
+    classpath = sourceSets.standaloneTest.runtimeClasspath
+    mainClass = 'no.agrointel.botvoice.VoiceTest'
+}
+
+tasks.named('check') { dependsOn('standaloneTest') }
