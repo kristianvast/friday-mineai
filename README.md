@@ -152,12 +152,14 @@ Then start the bots one at a time:
 
 ## Voice
 
-The server needs nothing. A small daemon on your Mac speaks the bots' lines with ElevenLabs (`eleven_v4_turbo`) and transcribes push-to-talk with Scribe (`scribe_v3`). It holds the only ElevenLabs key and talks to the bots through their loopback ports.
+The server needs nothing. A small voice daemon speaks the bots' lines with ElevenLabs (`eleven_v4_turbo`) and transcribes push-to-talk with Scribe (`scribe_v3`). It holds the only ElevenLabs key and talks to every bot's host over the Docker network.
 
 ```bash
 ./setup.sh                 # creates .secrets/voice.env; put ELEVENLABS_API_KEY in it
-./voice.sh                 # leave it running; http://127.0.0.1:25599 is a push-to-talk page
+./start.sh friday          # also starts the friday-mineai-voice container; http://127.0.0.1:25599 is a push-to-talk page
 ```
+
+The voice container starts with the first bot and stops with the last. `./voice.sh` runs the same daemon on your Mac instead, without Docker.
 
 In game, install the Bot Voice mod from `client-mod/` (Fabric 26.3). Hold **X** to talk to every running bot. It shares the key with Simple Voice Chat push-to-talk, so one key talks to players and bots; rebind it under Controls → Bot Voice. Bots near you are heard where they stand, and far-away bots come through as walkie-talkie radio. Only you and others running this setup hear the voices; everyone else sees whatever the bots type. The wire format is in [`voice/PROTOCOL.md`](voice/PROTOCOL.md).
 
@@ -184,7 +186,7 @@ ls state/friday/host/screenshots/                    # what Friday has looked at
 | Reflection schedule | `REFLECTION_EVERY_MS` in `agent/supervisor.mjs` |
 | Context compaction per model | `agent/settings.json` |
 | Where screenshots are kept | `SCREENSHOT_DIR` in `bots/<bot>.env` (default `/data/screenshots`, i.e. `state/<bot>/host/screenshots`) |
-| Voice models and port | `VOICE_TTS_MODEL`, `VOICE_STT_MODEL`, `VOICE_PORT` for `./voice.sh` |
+| Voice models and port | `VOICE_TTS_MODEL`, `VOICE_STT_MODEL`, `VOICE_PORT` in `.env` |
 
 Any provider pi supports works: set `PI_PROVIDER`/`PI_MODEL` and put the matching key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) in `agent.env`.
 

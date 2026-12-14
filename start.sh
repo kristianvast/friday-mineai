@@ -5,6 +5,8 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 NETWORK="friday-mineai-net"
 HOST_IMAGE="friday-mineai-host:local"
 AGENT_IMAGE="friday-mineai-agent:local"
+VOICE_NAME="friday-mineai-voice"
+VOICE_IMAGE="friday-mineai-voice:local"
 BOT="friday"
 BUILD=0
 
@@ -59,7 +61,15 @@ for name in "$HOST_NAME" "$AGENT_NAME"; do
   docker rm -f "$name" >/dev/null 2>&1 || true
 done
 
-mkdir -p "$STATE/host" "$STATE/agent/pi/sessions" "$STATE/agent/work/scripts" "$STATE/agent/logs" "$STATE/agent/home" "$ROOT/state/shared/scripts"
+mkdir -p "$STATE/host" "$STATE/agent/pi/sessions" "$STATE/agent/work/scripts" "$STATE/agent/logs" "$STATE/agent/home" "$STATE/agent/schematics" "$ROOT/state/shared/scripts"
+
+# Each bot keeps its own schematic library and adds builds from the web; repository builds it lacks are copied in, nothing is overwritten.
+for build in "$ROOT/mine-ai-mcp/schematics"/*/; do
+  build="${build%/}"
+  if [ ! -e "$STATE/agent/schematics/$(basename "$build")" ]; then
+    cp -R "$build" "$STATE/agent/schematics/"
+  fi
+done
 
 docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
 
@@ -93,6 +103,7 @@ docker run -d --init \
   -v "$STATE/host:/data" \
   -v "$STATE/agent/work/scripts:/own-scripts:ro" \
   -v "$ROOT/state/shared/scripts:/shared-scripts:ro" \
+  -v "$STATE/agent/schematics:/app/schematics:ro" \
   "$HOST_IMAGE" >/dev/null
 
 echo "Waiting for $BOT_USERNAME to join Minecraft and publish /health..."
@@ -136,8 +147,37 @@ docker run -d --init \
   -v "$ROOT/state/shared:/shared" \
   "$AGENT_IMAGE" >/dev/null
 
+# One voice container serves every bot; it starts with the first bot when .secrets/voice.env has an ElevenLabs key.
+VOICE_SECRET="$ROOT/.secrets/voice.env"
+if [ -f "$VOICE_SECRET" ] && grep -Eq '^ELEVENLABS_API_KEY=.+' "$VOICE_SECRET"; then
+  if [ "$BUILD" -eq 1 ] || ! docker image inspect "$VOICE_IMAGE" >/dev/null 2>&1; then
+    echo "Building $VOICE_IMAGE..."
+    DOCKER_BUILDKIT=0 docker build -t "$VOICE_IMAGE" "$ROOT/voice"
+    docker rm -f "$VOICE_NAME" >/dev/null 2>&1 || true
+  fi
+  if [ "$(docker ps -q -f "name=^/${VOICE_NAME}$")" = "" ]; then
+    docker rm -f "$VOICE_NAME" >/dev/null 2>&1 || true
+    echo "Starting $VOICE_NAME..."
+    docker run -d --init \
+      --name "$VOICE_NAME" \
+      --network "$NETWORK" \
+      --restart unless-stopped \
+      --security-opt no-new-privileges:true \
+      --env-file "$VOICE_SECRET" \
+      -e OWNER_PLAYER="${OWNER_PLAYER:-}" \
+      -e VOICE_TTS_MODEL \
+      -e VOICE_STT_MODEL \
+      -p "127.0.0.1:${VOICE_PORT:-25599}:25599" \
+      -v "$ROOT/bots:/app/bots:ro" \
+      "$VOICE_IMAGE" >/dev/null
+  fi
+fi
+
 echo "$BOT_USERNAME is running."
 echo "  Health:     curl -s http://127.0.0.1:$HOST_PORT/health | jq ."
 echo "  Agent logs: docker logs -f $AGENT_NAME"
 echo "  Host logs:  docker logs -f $HOST_NAME"
+if [ "$(docker ps -q -f "name=^/${VOICE_NAME}$")" != "" ]; then
+  echo "  Voice:      http://127.0.0.1:${VOICE_PORT:-25599} (docker logs -f $VOICE_NAME)"
+fi
 echo "  Stop:       $ROOT/stop.sh $BOT"

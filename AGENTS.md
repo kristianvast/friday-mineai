@@ -49,6 +49,7 @@ MINECRAFT_HOST=... node agent/ping.mjs     # prints version, online count, playe
 ./start.sh friday --build       # rebuild both images after any change in agent/ or mine-ai-mcp/
 docker logs -f friday-agent     # tool calls, assistant text, chat
 docker logs -f friday-host
+docker logs -f friday-mineai-voice   # one voice container for all bots; starts with the first bot when .secrets/voice.env has a key
 curl -s http://127.0.0.1:25575/health | jq .   # minecraft.connected, runtime.state, vitals, inventory
 ./stop.sh friday                # state/ survives
 ```
@@ -65,6 +66,7 @@ Start bots **one at a time**, and wait for each `start.sh` to report it is runni
 | Change model or provider | `bots/<bot>.env`, plus the matching key in `.secrets/<bot>/agent.env` | restart the bot |
 | Change how all bots think and behave | `agent/prompts/team-bot.md` (placeholders: `{{BOT_USERNAME}}`, `{{PERSONA}}`, `{{PLAYBOOK}}`, `{{OWNER_PLAYER}}`, `{{TOWN_CENTER}}`) | `--build`, restart |
 | Teach the tools better | `agent/skills/friday-minecraft/SKILL.md` | `--build`, restart |
+| A bot's schematic library | `state/<bot>/agent/schematics/` (seeded from `mine-ai-mcp/schematics/` on each start; the bot adds its own with `agent/bin/schematics.mjs`) | nothing: the host re-reads it on every call |
 | Turn timing and schedules | env defaults at the top of `agent/supervisor.mjs` | `--build`, restart |
 | Context window and compaction | `agent/settings.json` → `compaction.modelOverrides` | `--build`, restart |
 | Game actions and MCP tools | `mine-ai-mcp/src/actions/<tool>/` (contract + implementation + test) | see below |

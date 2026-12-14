@@ -6,6 +6,9 @@ import path from "node:path";
 const ROOT = path.resolve(import.meta.dir, "..");
 const API_KEY = process.env.ELEVENLABS_API_KEY ?? "";
 const PORT = Number(process.env.VOICE_PORT ?? "25599");
+const BIND = process.env.VOICE_BIND ?? "127.0.0.1";
+// Where a bot's host answers: {name} is the bots/<name>.env file name, {port} its HOST_PORT.
+const BOT_URL = process.env.VOICE_BOT_URL ?? "http://127.0.0.1:{port}";
 const TTS_MODEL = process.env.VOICE_TTS_MODEL ?? "eleven_v4_turbo";
 const STT_MODEL = process.env.VOICE_STT_MODEL ?? "scribe_v3";
 const OWNER = process.env.OWNER_PLAYER || "Player";
@@ -36,13 +39,13 @@ const bots = readdirSync(path.join(ROOT, "bots"))
     return {
       name: path.basename(file, ".env"),
       username: env.BOT_USERNAME,
-      url: `http://127.0.0.1:${env.HOST_PORT}`,
+      url: env.HOST_PORT ? BOT_URL.replace("{name}", path.basename(file, ".env")).replace("{port}", env.HOST_PORT) : undefined,
       online: false,
       cursor: null,
       queue: Promise.resolve(),
     };
   })
-  .filter((bot) => bot.username && !bot.url.endsWith(":undefined"));
+  .filter((bot) => bot.username && bot.url);
 
 // --- Clients -------------------------------------------------------------
 
@@ -268,7 +271,7 @@ async function finishTalk(ws) {
 const page = Bun.file(path.join(import.meta.dir, "page.html"));
 
 Bun.serve({
-  hostname: "127.0.0.1",
+  hostname: BIND,
   port: PORT,
   fetch(request, server) {
     const url = new URL(request.url);

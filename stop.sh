@@ -11,4 +11,11 @@ for name in "$BOT-agent" "$BOT-host"; do
   fi
 done
 
+# The shared voice container goes when the last bot does.
+running_hosts="$(docker ps --format '{{.Names}}' | grep -- '-host$' || true)"
+if [ -z "$running_hosts" ] && [ -n "$(docker ps -aq -f 'name=^/friday-mineai-voice$')" ]; then
+  echo "Stopping friday-mineai-voice..."
+  docker rm -f friday-mineai-voice >/dev/null 2>&1 || true
+fi
+
 echo "$BOT stopped. Persistent state preserved under $(cd "$(dirname "$0")" && pwd)/state/$BOT."

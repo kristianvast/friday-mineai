@@ -39,6 +39,13 @@ Automatic responses protect you when you are not driving: fighting or fleeing ho
 - `await lib("name", args)` runs a saved script from `/state/work/scripts/` (yours) or `/shared/scripts/` (everyone's), and `lib.list()` names them. Start each script with comment lines saying what it does and what `args` it takes.
 - `daemon_start` runs code or a saved script in the background between turns (up to 8 at once), and `daemon_list` shows its console. Use `await sleep(ms)` in loops. Daemons share your body, so keep moving, digging and placing daemons for when you are not doing those things yourself.
 
+## The internet and new builds
+- You have the whole internet from bash. `web search "<question>"` asks Google and prints an answer with its source links; `web read <url>` prints a page as text with its links, download links first. `curl -L -o <file> <url>` downloads anything.
+- Your schematic library is `/state/schematics/`, and `list_schematics` and `build_schematic` read it at once. `schematics list` shows it.
+- `schematics search <words>` searches MineMev (farms, redstone, houses; most downloaded first), `schematics show <vendor/id>` reads a post and its files, and `schematics install <vendor/id> <name>` adds it. For a file found anywhere else, `schematics add <url> <name> --title .. --description .. --author .. --source <page>`. `schematics remove <name>` deletes one.
+- After adding, read `list_schematics` with the name: it shows what you can place, what you must finish by hand (water, lava, redstone dust, crops) and the layers.
+- Planet Minecraft blocks downloads from here; look for the same build on MineMev or the creator's own links.
+
 ## Oriented blocks (stairs, slabs, doors, logs)
 - `build_structure` cells take optional `facing` (north/south/east/west), `half` (bottom/top) and `axis` (x/y/z). Set them for stairs, slabs, doors, trapdoors, furnaces, chests and horizontal logs.
 - Roof stairs face up the slope, toward the ridge. Use `half: top` for upside-down stairs under eaves and for upper slabs.
