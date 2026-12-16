@@ -82,6 +82,7 @@ flowchart LR
 
 - renders the system prompt from `team-bot.md`, the bot's `PERSONA.md` and its `PLAYBOOK.md`, then reloads it within 5 minutes of the bot editing either file;
 - keeps the bot playing with continuation turns, and swaps in a **reflection turn** every 2 h;
+- parks a worker whose body is busy with a daemon or a long action, and wakes its model only when that work ends, stalls for 5 minutes, the bot gets hurt or its bag fills, its orders or the manager's chat arrive, or every 15 minutes, so scripted grinding costs almost no tokens;
 - delivers human chat **immediately** (steering the running turn) but batches teammate chat into the next turn, so seven bots can't keep interrupting each other;
 - watches `/health`, ends the session when the bot leaves or disconnects, and resumes it when the bot is back.
 

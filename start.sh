@@ -46,7 +46,13 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-for secret in "$SECRETS/host.env" "$SECRETS/agent.env"; do
+# A body-only bot (BODY_ONLY=1 in bots/<bot>.env) joins the game with no agent: an outside orchestrator drives it over its /mcp port.
+BODY_ONLY="${BODY_ONLY:-0}"
+REQUIRED_SECRETS=("$SECRETS/host.env")
+if [ "$BODY_ONLY" != "1" ]; then
+  REQUIRED_SECRETS+=("$SECRETS/agent.env")
+fi
+for secret in "${REQUIRED_SECRETS[@]}"; do
   if [ ! -f "$secret" ]; then
     echo "Missing required secret file: $secret" >&2
     exit 1
@@ -127,25 +133,32 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
-echo "Starting $AGENT_NAME (pi + $PI_MODEL)..."
-docker run -d --init \
-  --name "$AGENT_NAME" \
-  --network "$NETWORK" \
-  --restart unless-stopped \
-  --security-opt no-new-privileges:true \
-  --env-file "$SECRETS/agent.env" \
-  -e BOT_NAME="$BOT" \
-  -e BOT_USERNAME="$BOT_USERNAME" \
-  -e MCP_HOST_URL="http://$HOST_NAME:25575" \
-  -e PI_PROVIDER="$PI_PROVIDER" \
-  -e PI_MODEL="$PI_MODEL" \
-  -e PI_THINKING="$PI_THINKING" \
-  -e CONTINUE_DELAY_MS="${CONTINUE_DELAY_MS:-5000}" \
-  -e OWNER_PLAYER="${OWNER_PLAYER:-}" \
-  -e TOWN_CENTER="${TOWN_CENTER:-}" \
-  -v "$STATE/agent:/state" \
-  -v "$ROOT/state/shared:/shared" \
-  "$AGENT_IMAGE" >/dev/null
+if [ "$BODY_ONLY" = "1" ]; then
+  echo "$BOT_USERNAME runs body-only: no $AGENT_NAME container."
+else
+  echo "Starting $AGENT_NAME (pi + $PI_MODEL)..."
+  docker run -d --init \
+    --name "$AGENT_NAME" \
+    --network "$NETWORK" \
+    --restart unless-stopped \
+    --security-opt no-new-privileges:true \
+    --env-file "$SECRETS/agent.env" \
+    -e BOT_NAME="$BOT" \
+    -e BOT_USERNAME="$BOT_USERNAME" \
+    -e MCP_HOST_URL="http://$HOST_NAME:25575" \
+    -e PI_PROVIDER="$PI_PROVIDER" \
+    -e PI_MODEL="$PI_MODEL" \
+    -e PI_THINKING="$PI_THINKING" \
+    -e CONTINUE_DELAY_MS="${CONTINUE_DELAY_MS:-5000}" \
+    -e DRONE_HEARTBEAT_MS="${DRONE_HEARTBEAT_MS:-900000}" \
+    -e DRONE_STALL_MS="${DRONE_STALL_MS:-300000}" \
+    -e OWNER_PLAYER="${OWNER_PLAYER:-}" \
+    -e TOWN_CENTER="${TOWN_CENTER:-}" \
+    -e MANAGER_USERNAME="${MANAGER_USERNAME:-}" \
+    -v "$STATE/agent:/state" \
+    -v "$ROOT/state/shared:/shared" \
+    "$AGENT_IMAGE" >/dev/null
+fi
 
 # One voice container serves every bot; it starts with the first bot when .secrets/voice.env has an ElevenLabs key.
 VOICE_SECRET="$ROOT/.secrets/voice.env"
@@ -175,7 +188,9 @@ fi
 
 echo "$BOT_USERNAME is running."
 echo "  Health:     curl -s http://127.0.0.1:$HOST_PORT/health | jq ."
-echo "  Agent logs: docker logs -f $AGENT_NAME"
+if [ "$BODY_ONLY" != "1" ]; then
+  echo "  Agent logs: docker logs -f $AGENT_NAME"
+fi
 echo "  Host logs:  docker logs -f $HOST_NAME"
 if [ "$(docker ps -q -f "name=^/${VOICE_NAME}$")" != "" ]; then
   echo "  Voice:      http://127.0.0.1:${VOICE_PORT:-25599} (docker logs -f $VOICE_NAME)"

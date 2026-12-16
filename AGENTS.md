@@ -64,10 +64,12 @@ Start bots **one at a time**, and wait for each `start.sh` to report it is runni
 |---|---|---|
 | Add a bot | `bots/<name>.env` (`BOT_USERNAME`, unique `HOST_PORT`, `PI_PROVIDER`, `PI_MODEL`, `PI_THINKING`), `agent/prompts/personas/<name>.md` | `./setup.sh <name>`, fill its secrets, `./start.sh <name> --build` |
 | Change model or provider | `bots/<bot>.env`, plus the matching key in `.secrets/<bot>/agent.env` | restart the bot |
-| Change how all bots think and behave | `agent/prompts/team-bot.md` (placeholders: `{{BOT_USERNAME}}`, `{{PERSONA}}`, `{{PLAYBOOK}}`, `{{OWNER_PLAYER}}`, `{{TOWN_CENTER}}`) | `--build`, restart |
+| Change how all bots think and behave | `agent/prompts/team-bot.md` (placeholders: `{{BOT_USERNAME}}`, `{{PERSONA}}`, `{{PLAYBOOK}}`, `{{OWNER_PLAYER}}`, `{{TOWN_CENTER}}`, `{{ROLE}}`) | `--build`, restart |
+| Manager and worker roles | `agent/prompts/roles/{manager,worker}.md`; the manager is `MANAGER_USERNAME` in `.env` (default `Friday`). Orders and reports live in `state/shared/orders/` | `--build`, restart all bots |
 | Teach the tools better | `agent/skills/friday-minecraft/SKILL.md` | `--build`, restart |
 | A bot's schematic library | `state/<bot>/agent/schematics/` (seeded from `mine-ai-mcp/schematics/` on each start; the bot adds its own with `agent/bin/schematics.mjs`) | nothing: the host re-reads it on every call |
-| Turn timing and schedules | env defaults at the top of `agent/supervisor.mjs` | `--build`, restart |
+| Turn timing and schedules (incl. worker wake-ups: `DRONE_HEARTBEAT_MS`, `DRONE_STALL_MS`) | env defaults at the top of `agent/supervisor.mjs` | `--build`, restart |
+| Run a bot with no agent, driven from outside | `BODY_ONLY=1` in `bots/<bot>.env` (Friday has it: an Opus session orchestrates through `node agent/friday.mjs fleet`, `say`, `call`) | restart the bot |
 | Context window and compaction | `agent/settings.json` → `compaction.modelOverrides` | `--build`, restart |
 | Game actions and MCP tools | `mine-ai-mcp/src/actions/<tool>/` (contract + implementation + test) | see below |
 

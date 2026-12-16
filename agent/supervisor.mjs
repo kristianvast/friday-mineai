@@ -14,11 +14,24 @@ const CHAT_POLL_MS = Number(process.env.CHAT_POLL_MS ?? "2000");
 const HEALTH_POLL_MS = Number(process.env.HEALTH_POLL_MS ?? "3000");
 const MAX_TURNS = Number(process.env.SUPERVISOR_MAX_TURNS ?? "0");
 const REFLECTION_EVERY_MS = Number(process.env.REFLECTION_EVERY_MS ?? String(120 * 60_000));
+// A worker whose body is busy with a daemon or a long foreground action is parked between turns:
+// it is woken only when that work ends, stalls, hurts it or fills its bag, when its orders or the
+// manager's chat arrive, or by this heartbeat.
+const DRONE_HEARTBEAT_MS = Number(process.env.DRONE_HEARTBEAT_MS ?? String(15 * 60_000));
+const DRONE_STALL_MS = Number(process.env.DRONE_STALL_MS ?? String(5 * 60_000));
+const INVENTORY_SLOTS = 36;
 // A persona or playbook edit restarts pi to reload the prompt; never more often than this.
 const MIN_RELOAD_GAP_MS = Number(process.env.MIN_RELOAD_GAP_MS ?? String(5 * 60_000));
 // The human the town is built around, and where; set in .env and passed in by start.sh.
 const OWNER_PLAYER = process.env.OWNER_PLAYER || "the server owner";
 const TOWN_CENTER = process.env.TOWN_CENTER || "the world spawn";
+// One bot manages the crew and every other bot works for it.
+const MANAGER_USERNAME = process.env.MANAGER_USERNAME || "Friday";
+const IS_MANAGER = BOT_USERNAME === MANAGER_USERNAME;
+const ORDERS_DIR = "/shared/orders";
+// The manager is shown the workers' reports; a worker is shown its own job file.
+const BOARD_FILE = path.join(ORDERS_DIR, IS_MANAGER ? "reports.md" : `${BOT_NAME}.md`);
+const BOARD_MAX_CHARS = 4000;
 const PERSONA_MAX_CHARS = 4000;
 const PLAYBOOK_MAX_CHARS = 12000;
 const STATE_ROOT = "/state";
@@ -36,6 +49,7 @@ const PLAYBOOK_SEED = `# ${BOT_USERNAME}'s playbook\n\nYour own rules, technique
 let shuttingDown = false;
 let lastChatId = 0;
 let systemPromptPath = "";
+let boardStamp = 0;
 // Teammate chat waits for the next turn instead of interrupting the current one,
 // so seven chatty bots cannot keep steering each other mid-action.
 let pendingTeamChat = [];
@@ -50,7 +64,7 @@ function sleep(ms) {
 }
 
 function prepareStateDirs() {
-  for (const dir of [AGENT_DIR, SESSION_DIR, WORK_DIR, LOG_DIR, HOME_DIR]) {
+  for (const dir of [AGENT_DIR, SESSION_DIR, WORK_DIR, LOG_DIR, HOME_DIR, ORDERS_DIR]) {
     mkdirSync(dir, { recursive: true });
   }
   const mcp = JSON.parse(readFileSync("/opt/friday/mcp.json", "utf8"));
@@ -76,13 +90,17 @@ function selfFilesStamp() {
 /** Rebuild the system prompt from the bot's current persona and playbook; returns their stamp. */
 function writeSystemPrompt() {
   const template = readFileSync("/opt/friday/prompts/team-bot.md", "utf8");
+  const role = readFileSync(`/opt/friday/prompts/roles/${IS_MANAGER ? "manager" : "worker"}.md`, "utf8").trim();
   writeFileSync(
     systemPromptPath,
     template
+      .replaceAll("{{ROLE}}", role)
       .replaceAll("{{PERSONA}}", capped(PERSONA_FILE, PERSONA_MAX_CHARS))
       .replaceAll("{{PLAYBOOK}}", capped(PLAYBOOK_FILE, PLAYBOOK_MAX_CHARS))
       .replaceAll("{{OWNER_PLAYER}}", OWNER_PLAYER)
       .replaceAll("{{TOWN_CENTER}}", TOWN_CENTER)
+      .replaceAll("{{MANAGER}}", MANAGER_USERNAME)
+      .replaceAll("{{BOT_NAME}}", BOT_NAME)
       .replaceAll("{{BOT_USERNAME}}", BOT_USERNAME),
   );
   return selfFilesStamp();
@@ -97,7 +115,7 @@ function readJson(file, fallback) {
 }
 
 function reflectionPrompt() {
-  return "Reflection turn: take a breather and look back over the last couple of hours. What happened, what did you enjoy, what annoyed you, who did you get on with or fall out with? Put the lessons and tricks you want to keep into /state/work/PLAYBOOK.md (rewrite and merge, keep it tight). If you've changed, rewrite /state/work/PERSONA.md as the character you are now. Then carry on.";
+  return "Reflection turn: look back over the last couple of hours. What did you produce, what wasted time or turns, which scripts worked and which broke? Put the techniques and script names worth keeping into /state/work/PLAYBOOK.md (rewrite and merge, keep it tight), and improve the shared scripts you leaned on. If you've changed, rewrite /state/work/PERSONA.md as who you are now. Then carry on.";
 }
 
 async function fetchHostJson(endpoint, timeoutMs = 5000) {
@@ -147,26 +165,47 @@ function takeTeamChatLines() {
   ];
 }
 
+/** The job file (worker) or the reports (manager), only when it changed since the bot last saw it. */
+function takeBoardLines() {
+  if (!existsSync(BOARD_FILE)) return [];
+  const stamp = statSync(BOARD_FILE).mtimeMs;
+  if (stamp === boardStamp) return [];
+  boardStamp = stamp;
+  const text = readFileSync(BOARD_FILE, "utf8").trim();
+  if (!text) return [];
+  const shown = text.length > BOARD_MAX_CHARS ? `...${text.slice(-BOARD_MAX_CHARS)}` : text;
+  return ["", IS_MANAGER ? `New in your workers' reports (${BOARD_FILE}):` : `Your job from ${MANAGER_USERNAME} (${BOARD_FILE}):`, shown];
+}
+
+function takeNewsLines() {
+  return [...takeBoardLines(), ...takeTeamChatLines()];
+}
+
 function formatChatPrompt(messages) {
+  const fromManager = messages.some((m) => m.teammate);
   return [
-    "New incoming human Minecraft chat message(s):",
+    "New incoming Minecraft chat message(s):",
     ...formatChatLines(messages),
+    ...(fromManager ? [`${MANAGER_USERNAME} is your manager: if that's an order, take it on or say why you can't.`] : []),
     "Reply in character with mcp__minecraft__send_message if you want to (under 200 characters; never mention tools, commands, or code), by chat or by voice as feels natural. If they spoke to everyone, only chime in if you have something of your own to say.",
-    ...takeTeamChatLines(),
+    ...takeNewsLines(),
   ].join("\n");
 }
 
 function openingPrompt() {
-  return (
+  return [
     process.env.INITIAL_PROMPT ??
-    "You just woke up in the game. Glance at your PERSONA.md, GOALS.md and NOTES.md (old plans are history, not orders) and anything in /shared/ that catches your eye, call mcp__minecraft__view_status and mcp__minecraft__read_recent_events, then do whatever you feel like."
-  );
+      "You just woke up in the game. Glance at your PERSONA.md, GOALS.md and NOTES.md (old plans are history, not orders) and anything in /shared/ that catches your eye, call mcp__minecraft__view_status and mcp__minecraft__read_recent_events, then get on with your role in the crew.",
+    ...takeNewsLines(),
+  ].join("\n");
 }
 
 function continuationPrompt() {
   return [
-    "Carry on living your Minecraft life: keep at what you're doing, or do something else if you feel like it.",
-    ...takeTeamChatLines(),
+    IS_MANAGER
+      ? "Carry on running the crew: check on your workers, inspect their work, and keep everyone on a job."
+      : `Carry on: keep at your job from ${MANAGER_USERNAME}, or ask for one and do your own thing meanwhile.`,
+    ...takeNewsLines(),
   ].join("\n");
 }
 
@@ -178,7 +217,89 @@ function scheduledPrompt() {
   const due = now - (state.lastReflection ?? state.firstSeen) >= REFLECTION_EVERY_MS;
   if (due) state.lastReflection = now;
   writeFileSync(SUPERVISOR_STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
-  return due ? [reflectionPrompt(), ...takeTeamChatLines()].join("\n") : null;
+  return due ? [reflectionPrompt(), ...takeNewsLines()].join("\n") : null;
+}
+
+function runningDaemons(body) {
+  return (body.daemons ?? []).filter((daemon) => daemon.status === "running");
+}
+
+/** A foreground action holds the body; `foreground.active` is empty until it reports progress, `activeAction` is not. */
+function foregroundBusy(body) {
+  return Boolean(body.foreground?.active || body.activeAction);
+}
+
+function bodyIsWorking(body) {
+  return runningDaemons(body).length > 0 || foregroundBusy(body);
+}
+
+function freeSlots(body) {
+  const carried = (body.inventory ?? []).filter((stack) => stack.location === "main" || stack.location === "hotbar");
+  return INVENTORY_SLOTS - carried.length;
+}
+
+/** Where the body stands and what it carries; a daemon that changes neither is making no progress. */
+function progressFingerprint(body) {
+  const p = body.position;
+  const at = p ? `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}` : "?";
+  const items = (body.inventory ?? []).map((stack) => `${stack.name}x${stack.count}`).sort().join(",");
+  return `${at}|${items}`;
+}
+
+function parkFrom(body) {
+  const now = Date.now();
+  return {
+    since: now,
+    progressAt: now,
+    fingerprint: progressFingerprint(body),
+    daemons: runningDaemons(body).map((daemon) => `${daemon.name}@${daemon.startedAt}`),
+    // With daemons running, the foreground is theirs (act() calls come and go); only the model's own long action counts.
+    foreground: foregroundBusy(body) && runningDaemons(body).length === 0,
+    health: body.health ?? 20,
+  };
+}
+
+/** Why a parked worker should think again now, or null to let its work run on. */
+function wakeReason(park, body, now) {
+  const fingerprint = progressFingerprint(body);
+  if (fingerprint !== park.fingerprint) {
+    park.fingerprint = fingerprint;
+    park.progressAt = now;
+  }
+  const running = new Set(runningDaemons(body).map((daemon) => `${daemon.name}@${daemon.startedAt}`));
+  const ended = park.daemons.filter((key) => !running.has(key)).map((key) => key.slice(0, key.lastIndexOf("@")));
+  if (ended.length > 0) return `daemon ${ended.join(", ")} ended`;
+  if (park.foreground && !foregroundBusy(body)) return "your foreground action finished";
+  const health = body.health ?? 20;
+  // Only a fall since parking wakes: a worker that parked already hurt would otherwise be woken every poll.
+  if ((health <= 8 && park.health > 8) || health <= park.health - 6) return `you are hurt (health ${health})`;
+  if (freeSlots(body) === 0) return "your inventory is full";
+  if (now - park.progressAt >= DRONE_STALL_MS) return `no progress for ${Math.round((now - park.progressAt) / 60_000)} min (same spot, same inventory)`;
+  if (now - park.since >= DRONE_HEARTBEAT_MS) return "heartbeat";
+  return null;
+}
+
+function formatDaemons(body, since) {
+  const shown = (body.daemons ?? []).filter((daemon) => daemon.status === "running" || Date.parse(daemon.endedAt ?? "") >= since);
+  if (shown.length === 0) return ["Daemons: none running."];
+  return [
+    "Daemons:",
+    ...shown.flatMap((daemon) => [
+      `- ${daemon.name} (${daemon.source}): ${daemon.status}${daemon.error ? `, error: ${daemon.error.split("\n")[0]}` : ""}${daemon.value !== null ? `, returned ${daemon.value.slice(0, 200)}` : ""}`,
+      ...daemon.logs.slice(-5).map((line) => `    ${line}`),
+    ]),
+  ];
+}
+
+function wakePrompt(reason, body, park) {
+  const p = body.position;
+  return [
+    `Wake-up: ${reason}.`,
+    `Body: health ${body.health ?? "?"}, food ${body.food ?? "?"}, at ${p ? `${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}` : "?"}, ${freeSlots(body)} free slots.`,
+    ...formatDaemons(body, park.since),
+    `Deal with it, then get the next step of your job running. Report finished pieces to ${MANAGER_USERNAME}.`,
+    ...takeNewsLines(),
+  ].join("\n");
 }
 
 function summarizeEvent(record) {
@@ -263,7 +384,9 @@ async function runPiSession() {
   let continueTimer = null;
   let unhealthyStreak = 0;
   let stoppingChild = false;
+  let park = null;
   const selfStamp = writeSystemPrompt();
+  boardStamp = 0;
   const sessionStartedAt = Date.now();
 
   const sendCommand = (payload) => {
@@ -297,6 +420,7 @@ async function runPiSession() {
 
   const triggerPrompt = (message, reason) => {
     if (stoppingChild || shuttingDown) return;
+    park = null;
     if (continueTimer) {
       clearTimeout(continueTimer);
       continueTimer = null;
@@ -324,12 +448,19 @@ async function runPiSession() {
       return;
     }
     if (continueTimer) clearTimeout(continueTimer);
-    continueTimer = setTimeout(() => {
+    continueTimer = setTimeout(async () => {
       continueTimer = null;
-      if (!busy && !stoppingChild && !shuttingDown) {
-        const scheduled = scheduledPrompt();
-        triggerPrompt(scheduled ?? continuationPrompt(), `${scheduled ? "scheduled" : "continue"} turn #${settledTurns + 1}`);
+      if (busy || stoppingChild || shuttingDown) return;
+      // A worker whose body is already busy waits for its work instead of being prompted again.
+      const body = IS_MANAGER ? null : (await fetchHostJson("/health", 4000)).body?.minecraft;
+      if (busy || stoppingChild || shuttingDown) return;
+      if (body && bodyIsWorking(body)) {
+        park = parkFrom(body);
+        log(`parked: ${park.daemons.length} daemon(s)${park.foreground ? " + foreground action" : ""} running`);
+        return;
       }
+      const scheduled = scheduledPrompt();
+      triggerPrompt(scheduled ?? continuationPrompt(), `${scheduled ? "scheduled" : "continue"} turn #${settledTurns + 1}`);
     }, CONTINUE_DELAY_MS);
   };
 
@@ -384,9 +515,11 @@ async function runPiSession() {
     for (const m of messages) {
       log(`${m.teammate ? "team_chat" : "human_chat"} ${m.username} (${m.channel}): ${m.message}`);
     }
-    pendingTeamChat = [...pendingTeamChat, ...messages.filter((m) => m.teammate)].slice(-MAX_PENDING_TEAM_CHAT);
-    const human = messages.filter((m) => !m.teammate);
-    if (human.length > 0) triggerPrompt(formatChatPrompt(human), `human chat (${human.length})`);
+    // Humans and, for a worker, the manager are heard at once; other teammates wait for the next turn.
+    const urgent = (m) => !m.teammate || (!IS_MANAGER && m.username === MANAGER_USERNAME);
+    pendingTeamChat = [...pendingTeamChat, ...messages.filter((m) => !urgent(m))].slice(-MAX_PENDING_TEAM_CHAT);
+    const now = messages.filter(urgent);
+    if (now.length > 0) triggerPrompt(formatChatPrompt(now), `chat (${now.length})`);
   }, CHAT_POLL_MS);
 
   const healthPoller = setInterval(async () => {
@@ -398,6 +531,12 @@ async function runPiSession() {
     }
     if (res.ok && res.body?.minecraft?.connected === true) {
       unhealthyStreak = 0;
+      if (park && !busy) {
+        const parked = park;
+        const ordersChanged = existsSync(BOARD_FILE) && statSync(BOARD_FILE).mtimeMs !== boardStamp;
+        const reason = ordersChanged ? `new orders from ${MANAGER_USERNAME}` : wakeReason(parked, res.body.minecraft, Date.now());
+        if (reason) triggerPrompt(wakePrompt(reason, res.body.minecraft, parked), `wake: ${reason}`);
+      }
     } else {
       unhealthyStreak += 1;
       if (unhealthyStreak >= 5) {
