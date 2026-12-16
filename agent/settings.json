@@ -12,7 +12,7 @@
     "keepRecentTokens": 30000,
     "modelOverrides": {
       "google/gemini-4-neon": { "reserveTokens": 848576 },
-      "google/gemini-4-hydrogen": { "reserveTokens": 848576 },
+      "google/gemini-4-hydrogen": { "reserveTokens": 968576 },
       "google/gemini-4-carbon": { "reserveTokens": 848576 }
     }
   }
