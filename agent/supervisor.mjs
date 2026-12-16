@@ -234,8 +234,7 @@ function bodyIsWorking(body) {
 }
 
 function freeSlots(body) {
-  const carried = (body.inventory ?? []).filter((stack) => stack.location === "main" || stack.location === "hotbar");
-  return INVENTORY_SLOTS - carried.length;
+  return INVENTORY_SLOTS - carriedStacks(body).length;
 }
 
 /** Where the body stands and what it carries; a daemon that changes neither is making no progress. */
@@ -246,9 +245,31 @@ function progressFingerprint(body) {
   return `${at}|${items}`;
 }
 
+function carriedStacks(body) {
+  return (body.inventory ?? []).filter((stack) => stack.location === "main" || stack.location === "hotbar");
+}
+
+function hasPickaxe(body) {
+  return carriedStacks(body).some((stack) => stack.name.endsWith("_pickaxe"));
+}
+
+/** The action that failed most often since parking, if it failed at least three times: work that runs but produces nothing. */
+function repeatedFailure(body, since) {
+  const failures = new Map();
+  for (const call of body.recentCalls ?? []) {
+    // Refusals are mostly a reflex holding the body (ACTION_BUSY), which scripts wait out; only real failures count.
+    if (Date.parse(call.requestedAt ?? "") < since || call.status !== "failed") continue;
+    failures.set(call.action, (failures.get(call.action) ?? 0) + 1);
+  }
+  const [action, count] = [...failures].sort((left, right) => right[1] - left[1])[0] ?? [];
+  return count >= 3 ? `${action} failed ${count} times since you went to sleep: your script is running but producing nothing` : null;
+}
+
 function parkFrom(body) {
   const now = Date.now();
   return {
+    stacks: carriedStacks(body).length,
+    pickaxe: hasPickaxe(body),
     since: now,
     progressAt: now,
     fingerprint: progressFingerprint(body),
@@ -273,6 +294,10 @@ function wakeReason(park, body, now) {
   const health = body.health ?? 20;
   // Only a fall since parking wakes: a worker that parked already hurt would otherwise be woken every poll.
   if ((health <= 8 && park.health > 8) || health <= park.health - 6) return `you are hurt (health ${health})`;
+  if (park.stacks >= 5 && carriedStacks(body).length <= 1) return "you lost almost everything you carried (did you die?): re-arm first";
+  if (park.pickaxe && !hasPickaxe(body)) return "you no longer carry a pickaxe: re-arm first";
+  const failing = repeatedFailure(body, park.since);
+  if (failing) return failing;
   if (freeSlots(body) === 0) return "your inventory is full";
   if (now - park.progressAt >= DRONE_STALL_MS) return `no progress for ${Math.round((now - park.progressAt) / 60_000)} min (same spot, same inventory)`;
   if (now - park.since >= DRONE_HEARTBEAT_MS) return "heartbeat";

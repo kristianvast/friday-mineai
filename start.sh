@@ -9,11 +9,14 @@ VOICE_NAME="friday-mineai-voice"
 VOICE_IMAGE="friday-mineai-voice:local"
 BOT="friday"
 BUILD=0
+# --agent-only replaces just the agent (new prompt, model or thinking) while the body stays in the game.
+AGENT_ONLY=0
 
 for arg in "$@"; do
   case "$arg" in
     --build) BUILD=1 ;;
-    -*) echo "Usage: $0 [bot] [--build]" >&2; exit 2 ;;
+    --agent-only) AGENT_ONLY=1 ;;
+    -*) echo "Usage: $0 [bot] [--build] [--agent-only]" >&2; exit 2 ;;
     *) BOT="$arg" ;;
   esac
 done
@@ -58,6 +61,51 @@ for secret in "${REQUIRED_SECRETS[@]}"; do
     exit 1
   fi
 done
+
+start_agent() {
+  echo "Starting $AGENT_NAME (pi + $PI_MODEL, thinking $PI_THINKING)..."
+  docker run -d --init \
+    --name "$AGENT_NAME" \
+    --network "$NETWORK" \
+    --restart unless-stopped \
+    --security-opt no-new-privileges:true \
+    --env-file "$SECRETS/agent.env" \
+    -e BOT_NAME="$BOT" \
+    -e BOT_USERNAME="$BOT_USERNAME" \
+    -e MCP_HOST_URL="http://$HOST_NAME:25575" \
+    -e PI_PROVIDER="$PI_PROVIDER" \
+    -e PI_MODEL="$PI_MODEL" \
+    -e PI_THINKING="$PI_THINKING" \
+    -e CONTINUE_DELAY_MS="${CONTINUE_DELAY_MS:-5000}" \
+    -e DRONE_HEARTBEAT_MS="${DRONE_HEARTBEAT_MS:-900000}" \
+    -e DRONE_STALL_MS="${DRONE_STALL_MS:-300000}" \
+    -e OWNER_PLAYER="${OWNER_PLAYER:-}" \
+    -e TOWN_CENTER="${TOWN_CENTER:-}" \
+    -e MANAGER_USERNAME="${MANAGER_USERNAME:-}" \
+    -v "$STATE/agent:/state" \
+    -v "$ROOT/state/shared:/shared" \
+    "$AGENT_IMAGE" >/dev/null
+}
+
+if [ "$AGENT_ONLY" = "1" ]; then
+  if [ "$BODY_ONLY" = "1" ]; then
+    echo "$BOT_USERNAME is body-only: it has no agent to restart." >&2
+    exit 2
+  fi
+  if ! curl -fsS --max-time 2 "http://127.0.0.1:$HOST_PORT/health" 2>/dev/null | grep -q '"connected":true'; then
+    echo "$HOST_NAME is not connected to Minecraft; run ./start.sh $BOT for a full start." >&2
+    exit 1
+  fi
+  if [ "$BUILD" -eq 1 ] || ! docker image inspect "$AGENT_IMAGE" >/dev/null 2>&1; then
+    echo "Building $AGENT_IMAGE..."
+    DOCKER_BUILDKIT=0 docker build -t "$AGENT_IMAGE" "$ROOT/agent"
+  fi
+  docker stop -t 15 "$AGENT_NAME" >/dev/null 2>&1 || true
+  docker rm -f "$AGENT_NAME" >/dev/null 2>&1 || true
+  start_agent
+  echo "$AGENT_NAME replaced; $HOST_NAME kept its connection."
+  exit 0
+fi
 
 for name in "$HOST_NAME" "$AGENT_NAME"; do
   if [ "$(docker ps -q -f "name=^/${name}$")" != "" ]; then
@@ -136,28 +184,7 @@ fi
 if [ "$BODY_ONLY" = "1" ]; then
   echo "$BOT_USERNAME runs body-only: no $AGENT_NAME container."
 else
-  echo "Starting $AGENT_NAME (pi + $PI_MODEL)..."
-  docker run -d --init \
-    --name "$AGENT_NAME" \
-    --network "$NETWORK" \
-    --restart unless-stopped \
-    --security-opt no-new-privileges:true \
-    --env-file "$SECRETS/agent.env" \
-    -e BOT_NAME="$BOT" \
-    -e BOT_USERNAME="$BOT_USERNAME" \
-    -e MCP_HOST_URL="http://$HOST_NAME:25575" \
-    -e PI_PROVIDER="$PI_PROVIDER" \
-    -e PI_MODEL="$PI_MODEL" \
-    -e PI_THINKING="$PI_THINKING" \
-    -e CONTINUE_DELAY_MS="${CONTINUE_DELAY_MS:-5000}" \
-    -e DRONE_HEARTBEAT_MS="${DRONE_HEARTBEAT_MS:-900000}" \
-    -e DRONE_STALL_MS="${DRONE_STALL_MS:-300000}" \
-    -e OWNER_PLAYER="${OWNER_PLAYER:-}" \
-    -e TOWN_CENTER="${TOWN_CENTER:-}" \
-    -e MANAGER_USERNAME="${MANAGER_USERNAME:-}" \
-    -v "$STATE/agent:/state" \
-    -v "$ROOT/state/shared:/shared" \
-    "$AGENT_IMAGE" >/dev/null
+  start_agent
 fi
 
 # One voice container serves every bot; it starts with the first bot when .secrets/voice.env has an ElevenLabs key.

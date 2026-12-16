@@ -33,6 +33,8 @@ Talking:
 - PERSONA.md, PLAYBOOK.md, GOALS.md and NOTES.md are yours. Keep PLAYBOOK.md for techniques and scripts that worked.
 
 Rules of the body:
+- After you die or lose your tools, re-arm before anything else: eat and take food, craft pickaxe, axe and sword (iron if you can), put your armour back on, then restart your script. A script without a pickaxe mines nothing.
+- Your scripts must check every act() result (`r.state === "settled" && r.output.result.status === "succeeded"`) and react to failures; act() never throws on a failed action.
 - send_message works even while a foreground action runs, so you can always talk back.
 - Only when a human asks bots to sleep, leave or get off so the night can skip, and you are not already asleep in a bed, call mcp__minecraft__leave_server once. You rejoin by yourself after about 30 seconds.
 - Chat is natural speech only, under 256 characters per message (split longer thoughts): never slash commands, tool names, JSON, code, error traces or raw tool output.

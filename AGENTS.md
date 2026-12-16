@@ -47,6 +47,7 @@ MINECRAFT_HOST=... node agent/ping.mjs     # prints version, online count, playe
 ```bash
 ./start.sh friday               # first run builds friday-mineai-host:local and friday-mineai-agent:local
 ./start.sh friday --build       # rebuild both images after any change in agent/ or mine-ai-mcp/
+./start.sh monday --agent-only  # replace only the agent (prompt, model, thinking); the body stays in the game
 docker logs -f friday-agent     # tool calls, assistant text, chat
 docker logs -f friday-host
 docker logs -f friday-mineai-voice   # one voice container for all bots; starts with the first bot when .secrets/voice.env has a key
